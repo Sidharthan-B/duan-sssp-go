@@ -277,10 +277,18 @@ func displayResults(results []BenchmarkResult) {
 	fmt.Printf("│ %sAlgorithm%s                  │ %sAvg Time%s       │ %sSpeedup%s     │\n", colorBold, colorReset, colorBold, colorReset, colorBold, colorReset)
 	fmt.Printf("├────────────────────────────┼────────────────┼─────────────┤\n")
 
+	// Use a non-zero baseline to avoid NaN/Inf speedups on tiny graphs.
 	baseline := results[0].Time
+	if baseline <= 0 {
+		baseline = time.Nanosecond
+	}
 
 	for _, r := range results {
-		speedup := float64(baseline) / float64(r.Time)
+		denom := r.Time
+		if denom <= 0 {
+			denom = time.Nanosecond
+		}
+		speedup := float64(baseline) / float64(denom)
 		color := colorGreen
 		if speedup < 0.9 {
 			color = colorRed
@@ -355,7 +363,11 @@ func printSummary(results []BenchmarkResult) {
 	duanTime := results[0].Time
 	astarTime := results[1].Time
 
-	speedup := float64(astarTime) / float64(duanTime)
+	denom := duanTime
+	if denom <= 0 {
+		denom = time.Nanosecond
+	}
+	speedup := float64(astarTime) / float64(denom)
 
 	fmt.Printf("\n%s★ Duan algorithm is %.1fx faster than A* (heap)%s\n", colorBold+colorGreen, speedup, colorReset)
 

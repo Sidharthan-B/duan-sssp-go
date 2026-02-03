@@ -1,5 +1,7 @@
 package graph
 
+import "math/rand"
+
 // Edge represents a weighted directed connection.
 type Edge struct {
 	To     int
@@ -21,6 +23,26 @@ func NewGraph(v int) *Graph {
 
 func (g *Graph) AddEdge(u, v int, w float64) {
 	g.Adj[u] = append(g.Adj[u], Edge{To: v, Weight: w})
+}
+
+// GenerateRandomGraph creates a directed graph with the given number of
+// vertices and edges, assigning each edge a random weight in (1, 100].
+// The structure matches the generator used by the visual benchmark.
+func GenerateRandomGraph(vertices, edges int, seed int64) *Graph {
+	g := NewGraph(vertices)
+	rng := rand.New(rand.NewSource(seed))
+
+	for i := 0; i < edges; i++ {
+		u := rng.Intn(vertices)
+		v := rng.Intn(vertices)
+		if u == v {
+			v = (v + 1) % vertices
+		}
+		w := rng.Float64()*100.0 + 1.0
+		g.AddEdge(u, v, w)
+	}
+
+	return g
 }
 
 // TransformedGraph holds the new graph and mapping data.

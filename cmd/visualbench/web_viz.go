@@ -28,7 +28,11 @@ type Edge struct {
 
 type Stats struct {
 	Vertices  int     `json:"vertices"`
+	// Edges is the TOTAL edge count in the full graph (not the sampled subset).
 	Edges     int     `json:"edges"`
+	// SampledEdges is how many edges are included in the embedded JSON payload
+	// for visualization (we intentionally sample to keep the HTML small).
+	SampledEdges int `json:"sampledEdges"`
 	AvgDegree float64 `json:"avgDegree"`
 	MaxDegree int     `json:"maxDegree"`
 	Density   float64 `json:"density"`
@@ -36,7 +40,8 @@ type Stats struct {
 
 type Result struct {
 	Algorithm string        `json:"algorithm"`
-	Time      time.Duration `json:"time"`
+	// Time is encoded as nanoseconds (number) so the JS can safely do Math/graphs.
+	Time      int64         `json:"time"`
 	TimeMS    float64       `json:"timeMs"`
 	Speedup   float64       `json:"speedup"`
 }
@@ -209,7 +214,8 @@ const htmlTemplate = `<!DOCTYPE html>
         const statsContainer = document.getElementById('stats');
         const stats = [
             { label: 'Vertices', value: data.stats.vertices.toLocaleString() },
-            { label: 'Edges', value: data.stats.edges.toLocaleString() },
+            { label: 'Edges (total)', value: data.stats.edges.toLocaleString() },
+            { label: 'Edges (shown)', value: data.stats.sampledEdges.toLocaleString() },
             { label: 'Avg Degree', value: data.stats.avgDegree.toFixed(2) },
             { label: 'Max Degree', value: data.stats.maxDegree },
             { label: 'Density', value: (data.stats.density * 100).toFixed(2) + '%' },
@@ -353,7 +359,8 @@ func startWebVisualization(g *graph.Graph, results []BenchmarkResult) {
 		Edges:    edges,
 		Stats: Stats{
 			Vertices:  g.V,
-			Edges:     len(edges),
+			Edges:     totalDegree,
+			SampledEdges: len(edges),
 			AvgDegree: float64(totalDegree) / float64(g.V),
 			MaxDegree: maxDegree,
 			Density:   float64(totalDegree) / float64(g.V*g.V),
@@ -361,17 +368,36 @@ func startWebVisualization(g *graph.Graph, results []BenchmarkResult) {
 		Results: make([]Result, len(results)),
 	}
 
-	baseline := results[0].Time
+	// Guard against 0 duration (can happen for tiny graphs / coarse timers),
+	// and against NaN/Inf speedups which break json.Marshal.
+	baselineNS := results[0].Time.Nanoseconds()
+	if baselineNS <= 0 {
+		baselineNS = 1
+	}
 	for i, r := range results {
+		rNS := r.Time.Nanoseconds()
+		if rNS < 0 {
+			rNS = 0
+		}
+
+		denom := rNS
+		if denom <= 0 {
+			denom = 1
+		}
+
 		graphData.Results[i] = Result{
 			Algorithm: r.Algorithm,
-			Time:      r.Time,
-			TimeMS:    float64(r.Time.Microseconds()) / 1000.0,
-			Speedup:   float64(baseline) / float64(r.Time),
+			Time:      rNS,
+			TimeMS:    float64(rNS) / 1e6,
+			Speedup:   float64(baselineNS) / float64(denom),
 		}
 	}
 
-	jsonData, _ := json.Marshal(graphData)
+	jsonData, err := json.Marshal(graphData)
+	if err != nil {
+		fmt.Printf("Error creating JSON for web visualization: %v\n", err)
+		return
+	}
 
 	// Create HTML file
 	htmlContent := htmlTemplate
@@ -379,7 +405,7 @@ func startWebVisualization(g *graph.Graph, results []BenchmarkResult) {
 	htmlContent = replaceString(htmlContent, "DATA_PLACEHOLDER", string(jsonData))
 
 	filename := "benchmark_viz.html"
-	err := os.WriteFile(filename, []byte(htmlContent), 0644)
+	err = os.WriteFile(filename, []byte(htmlContent), 0644)
 	if err != nil {
 		fmt.Printf("Error creating HTML: %v\n", err)
 		return

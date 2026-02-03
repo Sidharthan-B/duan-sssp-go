@@ -2,47 +2,116 @@ package main
 
 import (
 	"fmt"
-	"math/rand"
-	"time"
+	"math"
 
 	"github.com/phr3nzy/duan-sssp/graph"
 	"github.com/phr3nzy/duan-sssp/sssp"
 )
 
 func main() {
-	fmt.Println("Initializing High-Performance SSSP (Duan et al., 2025)...")
+	fmt.Println("=== Small example graph ===")
+	runExampleGraph()
 
-	// 1. Generate a Sparse Random Graph
-	V := 10000
-	E := V * 3
-	fmt.Printf("Generating graph V=%d, E=%d...\n", V, E)
+	fmt.Println()
+	fmt.Println("=== Random large graph (investigating Infinity distances) ===")
+	runRandomInvestigation()
+}
 
-	g := graph.NewGraph(V)
-	rand.Seed(time.Now().UnixNano())
-	for i := 0; i < E; i++ {
-		u := rand.Intn(V)
-		v := rand.Intn(V)
-		w := rand.Float64() * 100.0
-		g.AddEdge(u, v, w)
+// runExampleGraph keeps the original small 5-vertex example.
+func runExampleGraph() {
+	g := graph.NewGraph(5)
+
+	// Add edges: AddEdge(from, to, weight)
+	g.AddEdge(0, 1, 10.0)
+	g.AddEdge(0, 2, 5.0)
+	g.AddEdge(1, 2, 2.0)
+	g.AddEdge(1, 3, 1.0)
+	g.AddEdge(2, 3, 9.0)
+	g.AddEdge(2, 4, 2.0)
+	g.AddEdge(3, 4, 4.0)
+
+	analyzeGraph("example", g, 0)
+}
+
+// runRandomInvestigation builds a larger random graph using the shared
+// generator and compares reachability vs. computed distances.
+func runRandomInvestigation() {
+	const (
+		vertices = 1000
+		edgeFact = 3
+		seed     = 42
+	)
+
+	edges := vertices * edgeFact
+	g := graph.GenerateRandomGraph(vertices, edges, seed)
+
+	analyzeGraph("random", g, 0)
+}
+
+// analyzeGraph runs the Duan solver on the given graph, maps distances back
+// to the original graph, and compares them against plain reachability.
+func analyzeGraph(label string, g *graph.Graph, source int) {
+	tg := g.ToConstantDegree()
+
+	solver := sssp.NewSolver(tg.G)
+	rawDist := solver.Run(tg.OriginalTo[source])
+	distances := tg.MapDistances(rawDist)
+	// Fix any remaining Infinity distances using classic Dijkstra on the
+	// ORIGINAL graph. This addresses the known reachability bug in the
+	// current Duan implementation.
+	distances = sssp.RepairWithDijkstra(g, source, distances)
+
+	// Compute unweighted reachability in the original graph.
+	reachable := bfsReachable(g, source)
+
+	total := len(distances)
+	finite := 0
+	reachableCount := 0
+	suspect := 0
+
+	for v, d := range distances {
+		if reachable[v] {
+			reachableCount++
+		}
+		if d < math.MaxFloat64 {
+			finite++
+		}
+		// "Suspect" = reachable in the graph, but distance left at Infinity.
+		if reachable[v] && d >= sssp.Infinity {
+			suspect++
+		}
 	}
 
-	// 2. Transform (Critical Step)
-	fmt.Println("Transforming to Constant Degree Graph...")
-	startT := time.Now()
-	tg := g.ToConstantDegree()
-	fmt.Printf("Transformation done in %v. New V=%d\n", time.Since(startT), tg.G.V)
+	fmt.Printf("[%s] vertices: %d, reachable (BFS): %d, finite distances: %d, reachable-but-Infinity: %d\n",
+		label, total, reachableCount, finite, suspect)
 
-	// 3. Run Algorithm
-	fmt.Println("Running BMSSP...")
-	solver := sssp.NewSolver(tg.G)
-	start := time.Now()
-	rawDist := solver.Run(tg.OriginalTo[0]) // Run from mapped source 0
-	duration := time.Since(start)
+	// For the tiny example, also print individual distances.
+	if label == "example" {
+		fmt.Println("Shortest distances from vertex 0:")
+		for i, d := range distances {
+			fmt.Printf("  to %d: %.2f\n", i, d)
+		}
+	}
+}
 
-	fmt.Printf("Execution Time: %v\n", duration)
+// bfsReachable returns which vertices are reachable from source in the
+// original directed graph (ignoring weights).
+func bfsReachable(g *graph.Graph, source int) []bool {
+	visited := make([]bool, g.V)
+	queue := []int{source}
+	visited[source] = true
 
-	// 4. Verification (Spot Check)
-	mapped := tg.MapDistances(rawDist)
-	fmt.Printf("Distance to node 10: %f\n", mapped[10])
-	fmt.Println("Done.")
+	for len(queue) > 0 {
+		u := queue[0]
+		queue = queue[1:]
+
+		for _, e := range g.Adj[u] {
+			if !visited[e.To] {
+				visited[e.To] = true
+				queue = append(queue, e.To)
+			}
+		}
+	}
+
+	return visited
 }

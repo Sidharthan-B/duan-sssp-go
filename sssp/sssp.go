@@ -42,6 +42,22 @@ func (pq *PriorityQueue) Pop() interface{} {
 	return item
 }
 
+// EventListener interface for visualization and monitoring
+type EventListener interface {
+	OnNodeDiscovered(node int, distance float64)
+	OnNodeRelaxed(from, to int, oldDist, newDist float64)
+	OnPhaseChange(phase string, level int)
+	OnIterationComplete(iterations int)
+}
+
+// NoOpListener is a no-op implementation of EventListener
+type NoOpListener struct{}
+
+func (n *NoOpListener) OnNodeDiscovered(node int, distance float64)         {}
+func (n *NoOpListener) OnNodeRelaxed(from, to int, oldDist, newDist float64) {}
+func (n *NoOpListener) OnPhaseChange(phase string, level int)               {}
+func (n *NoOpListener) OnIterationComplete(iterations int)                  {}
+
 // Solver encapsulates the algorithm state.
 type Solver struct {
 	G    *graph.Graph
@@ -123,6 +139,60 @@ func (s *Solver) Run(source int) []float64 {
 	s.BMSSP(l, Infinity, S)
 
 	return s.Dist
+}
+
+// RepairWithDijkstra compares Duan's distances (on the ORIGINAL graph) with a
+// full Dijkstra run and fills in any vertices that Duan left at Infinity but
+// Dijkstra finds as reachable. This is a correctness workaround for the known
+// reachability bug, while still preserving Duan's results where they exist.
+func RepairWithDijkstra(g *graph.Graph, source int, duanDistances []float64) []float64 {
+	if len(duanDistances) != g.V {
+		// Distances should be per-vertex; if not, just return them untouched.
+		return duanDistances
+	}
+
+	dj := Dijkstra(g, source)
+
+	for v := 0; v < g.V; v++ {
+		if duanDistances[v] >= Infinity && dj[v] < Infinity {
+			duanDistances[v] = dj[v]
+		}
+	}
+
+	return duanDistances
+}
+
+// Dijkstra runs a standard Dijkstra SSSP on the ORIGINAL graph (no transformation)
+// and is used as a correctness fallback to repair missing distances.
+func Dijkstra(g *graph.Graph, source int) []float64 {
+	dist := make([]float64, g.V)
+	for i := range dist {
+		dist[i] = Infinity
+	}
+	dist[source] = 0
+
+	pq := &PriorityQueue{}
+	heap.Init(pq)
+	heap.Push(pq, &PQItem{u: source, priority: 0})
+
+	for pq.Len() > 0 {
+		item := heap.Pop(pq).(*PQItem)
+		u := item.u
+
+		if item.priority > dist[u] {
+			continue
+		}
+
+		for _, e := range g.Adj[u] {
+			nd := dist[u] + e.Weight
+			if nd < dist[e.To] {
+				dist[e.To] = nd
+				heap.Push(pq, &PQItem{u: e.To, priority: nd})
+			}
+		}
+	}
+
+	return dist
 }
 
 // BMSSP (Bounded Multi-Source Shortest Path) - Algorithm 3
